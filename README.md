@@ -6,7 +6,7 @@ Aplicación web instalable en Android para registrar gastos con o sin foto de un
 
 Publicá esta carpeta en un servidor HTTPS de archivos estáticos y abrí su dirección en Chrome en el teléfono. En el menú de Chrome elegí **Instalar aplicación** o **Agregar a pantalla principal**. Abrir el archivo directamente o usar una dirección HTTP común no permite instalarla correctamente; `localhost` es la excepción para pruebas en la computadora.
 
-Elegí o fotografiá un ticket, pulsá **Leer datos del ticket** y revisá comercio, fecha e importe antes de guardarlo. También podés ingresar todo manualmente. El resumen corresponde al mes seleccionado y los importes no tienen una moneda asociada.
+Elegí o fotografiá un ticket, pulsá **Leer datos del ticket** y revisá comercio, fecha e importe antes de guardarlo. La app realiza dos lecturas para mejorar el reconocimiento y avisa si faltan datos o los importes o fechas no coinciden. El reconocimiento puede equivocarse aunque no haya advertencias. También podés ingresar todo manualmente. El resumen corresponde al mes seleccionado y los importes no tienen una moneda asociada.
 
 La lectura usa Tesseract.js en el dispositivo: requiere internet para descargar el lector y los datos de idioma desde servicios externos. La imagen no se envía a esos servicios. La aplicación ya abierta y sus funciones manuales pueden funcionar sin conexión después de la primera visita. El navegador puede eliminar datos locales si se limpian los datos del sitio o falta espacio; esta versión no incluye copias de seguridad.
 

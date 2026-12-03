@@ -52,6 +52,23 @@ function loadTesseract() {
   });
 }
 
+async function enhancePhoto(file) {
+  const image = await createImageBitmap(file);
+  try {
+    const scale = Math.min(2, 3600 / Math.max(image.width, image.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("No se pudo preparar la imagen.");
+    context.filter = "grayscale(1) contrast(1.5)";
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  } finally {
+    image.close();
+  }
+}
+
 async function render() {
   const expenses = await transaction("readonly", store => store.getAll());
   const selected = expenses.filter(item => item.date.startsWith($("month").value))
@@ -170,10 +187,27 @@ $("scan").addEventListener("click", async () => {
     });
     const result = await worker.recognize(file);
     const data = extractTicket(result.data.text);
+    $("scan-status").textContent = "Mejorando la imagen para una segunda lectura...";
+    const enhanced = await enhancePhoto(file);
+    await worker.setParameters({ tessedit_pageseg_mode: "3" });
+    const secondResult = await worker.recognize(enhanced);
+    const second = extractTicket(secondResult.data.text);
+    const warnings = [];
+    if (!data.date) data.date = second.date;
+    else if (second.date && data.date !== second.date) warnings.push("fecha");
+    if (data.amount === null) data.amount = second.amount;
+    else if (second.amount !== null && data.amount !== second.amount) warnings.push("importe");
     if (data.merchant) $("merchant").value = data.merchant;
     if (data.date) $("date").value = data.date;
     if (data.amount !== null) $("amount").value = formatAmount(data.amount);
-    $("scan-status").textContent = "Lectura terminada. Revisá todos los datos: el reconocimiento puede equivocarse.";
+    const missing = [];
+    if (!data.merchant) missing.push("comercio");
+    if (!data.date) missing.push("fecha");
+    if (data.amount === null) missing.push("importe");
+    const details = [];
+    if (missing.length) details.push(`No se pudo identificar: ${missing.join(", ")}.`);
+    if (warnings.length) details.push(`Hay dudas sobre: ${warnings.join(", ")}.`);
+    $("scan-status").textContent = `Lectura terminada. ${details.join(" ")} Revisá todos los datos antes de guardar.`;
   } catch (error) {
     showError($("scan-status"), "No se pudo leer el ticket. Podés cargar los datos manualmente.", error);
   } finally {
