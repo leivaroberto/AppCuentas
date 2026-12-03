@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#183c38">
+  <meta name="description" content="Registrá tus gastos con fotos de tickets.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <title>Mis tickets</title>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap"><span class="eyebrow">TU ECONOMÍA, MÁS CLARA</span><h1>Mis tickets</h1><p>Guardá tus gastos y descubrí en qué se va tu dinero.</p></div>
+  </header>
+  <main class="wrap">
+    <section class="summary" aria-labelledby="summary-title">
+      <div><span class="eyebrow">RESUMEN MENSUAL</span><h2 id="summary-title">Tus gastos</h2></div>
+      <label>Mes <input type="month" id="month"></label>
+      <div class="total"><span>Total del mes</span><strong id="monthly-total">0,00</strong><small>Importes sin moneda especificada</small></div>
+      <p id="monthly-count" class="muted"></p>
+      <div id="category-summary" class="category-summary"></div>
+    </section>
+
+    <section class="card" aria-labelledby="form-title">
+      <div class="section-title"><div><span class="eyebrow">NUEVO REGISTRO</span><h2 id="form-title">Agregar un gasto</h2></div><span class="badge">1 · 2 · 3</span></div>
+      <form id="expense-form">
+        <label class="photo-picker" for="photo"><strong>1. Sacá una foto o elegí un ticket</strong><span>También podés cargar el gasto manualmente.</span></label>
+        <input id="photo" type="file" accept="image/*" capture="environment">
+        <div id="photo-area" hidden>
+          <img id="photo-preview" alt="Vista previa del ticket">
+          <button type="button" class="secondary" id="scan">Leer datos del ticket</button>
+          <button type="button" class="text-button" id="clear-photo">Quitar foto</button>
+        </div>
+        <p id="scan-status" class="hint" role="status">La lectura necesita internet para cargar sus componentes. La foto se procesa en tu dispositivo.</p>
+        <p class="form-heading">2. Revisá y completá los datos</p>
+        <div class="fields">
+          <label>Comercio <input id="merchant" maxlength="100" placeholder="Ej. Supermercado" required></label>
+          <label>Fecha <input id="date" type="date" required></label>
+          <label>Importe <input id="amount" inputmode="decimal" placeholder="Ej. 1.250,50" required aria-describedby="amount-help"><small id="amount-help">Usá coma para los centavos.</small></label>
+          <label>Categoría <select id="category"><option>Alimentación</option><option>Transporte</option><option>Hogar</option><option>Salud</option><option>Ocio</option><option>Otros</option></select></label>
+        </div>
+        <button type="submit" class="primary" id="save">3. Guardar gasto</button>
+        <p id="form-status" role="status"></p>
+      </form>
+    </section>
+
+    <section class="card" aria-labelledby="history-title">
+      <div class="section-title"><div><span class="eyebrow">TUS MOVIMIENTOS</span><h2 id="history-title">Gastos del mes</h2></div></div>
+      <div id="expenses"></div>
+    </section>
+    <p class="footer">Tus datos se guardan en este dispositivo y navegador. Si borrás sus datos, perderás los registros.</p>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
