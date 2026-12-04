@@ -1,5 +1,5 @@
-const CACHE = "mis-tickets-v2";
-const ASSETS = ["./", "./index.html", "./styles.css", "./app.js", "./expense-utils.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
+const CACHE = "mis-tickets-v11";
+const ASSETS = ["./", "./index.html", "./styles.css", "./privacy.js", "./privacy-utils.js", "./app.js", "./expense-utils.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));

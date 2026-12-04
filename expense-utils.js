@@ -19,6 +19,122 @@ export function formatAmount(cents) {
   return new Intl.NumberFormat("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100);
 }
 
+export function calculateShares(amount, people) {
+  const participants = ["Vos", ...new Set(people.map(person => person.trim()).filter(Boolean))];
+  const base = Math.floor(amount / participants.length);
+  let remainder = amount % participants.length;
+  return participants.map(person => ({
+    person,
+    amount: base + (remainder-- > 0 ? 1 : 0)
+  }));
+}
+
+export function calculatePercentageShares(amount, allocations) {
+  if (allocations.some(item => !Number.isInteger(item.basisPoints) || item.basisPoints < 0)) {
+    throw new Error("Los porcentajes deben ser números enteros no negativos.");
+  }
+  const assigned = allocations.reduce((sum, item) => sum + item.basisPoints, 0);
+  if (assigned > 10000) throw new Error("Los porcentajes no pueden sumar más de 100 %.");
+  const participants = [
+    { person: "Vos", basisPoints: 10000 - assigned },
+    ...allocations
+  ].map((item, index) => {
+    const wholeAmount = Math.floor(amount / 10000) * item.basisPoints;
+    const partialAmount = (amount % 10000) * item.basisPoints;
+    return {
+      person: item.person,
+      index,
+      fraction: partialAmount % 10000,
+      amount: wholeAmount + Math.floor(partialAmount / 10000)
+    };
+  });
+  let remainder = amount - participants.reduce((sum, item) => sum + item.amount, 0);
+  const distributionOrder = [...participants].sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+  for (let index = 0; index < remainder; index += 1) distributionOrder[index].amount += 1;
+  return participants.map(({ person, amount: shareAmount }) => ({ person, amount: shareAmount }));
+}
+
+export function filterExpenses(expenses, filters) {
+  const query = filters.query.trim().toLocaleLowerCase("es");
+  return expenses.filter(item =>
+    (!filters.month || item.date.startsWith(filters.month)) &&
+    (!query || item.merchant.toLocaleLowerCase("es").includes(query)) &&
+    (!filters.category || item.category === filters.category) &&
+    (!filters.from || item.date >= filters.from) &&
+    (!filters.to || item.date <= filters.to) &&
+    (filters.minAmount === null || item.amount >= filters.minAmount) &&
+    (filters.maxAmount === null || item.amount <= filters.maxAmount)
+  );
+}
+
+export function groupExpensesByCategory(expenses) {
+  const groups = new Map();
+  for (const item of expenses) {
+    if (!groups.has(item.category)) groups.set(item.category, []);
+    groups.get(item.category).push(item);
+  }
+  return [...groups].sort(([a], [b]) => a.localeCompare(b, "es"));
+}
+
+export function calculateBudgetStatuses(expenses, budgets, month, threshold = 0.8) {
+  return budgets.map(budget => {
+    const spent = expenses
+      .filter(item => item.date.startsWith(month) && (budget.category === "*" || item.category === budget.category))
+      .reduce((sum, item) => sum + item.amount, 0);
+    return {
+      ...budget,
+      spent,
+      progress: Math.min(100, Math.round(spent / budget.amount * 100)),
+      status: spent >= budget.amount ? "exceeded" : spent >= budget.amount * threshold ? "approaching" : "ok"
+    };
+  });
+}
+
+export function buildExpensesCsv(expenses) {
+  const escape = value => `"${String(value).replace(/"/g, '""')}"`;
+  const rows = [
+    ["Fecha", "Comercio", "Categoría", "Importe", "Personas para dividir"],
+    ...expenses.map(item => [
+      item.date,
+      item.merchant,
+      item.category,
+      formatAmount(item.amount),
+      item.splitMode === "percent"
+        ? (item.splitPercentages || []).map(item => `${item.person}: ${item.basisPoints / 100}%`).join(", ")
+        : (item.splitWith || []).join(", ")
+    ])
+  ];
+  return `\uFEFF${rows.map(row => row.map(escape).join(";")).join("\r\n")}`;
+}
+
+export function advanceRecurrenceDate(date, frequency, anchorDay, anchorMonth) {
+  const [year, month, day] = date.split("-").map(Number);
+  const current = new Date(Date.UTC(year, month - 1, day));
+  if (frequency === "weekly") {
+    current.setUTCDate(current.getUTCDate() + 7);
+  } else if (frequency === "monthly") {
+    current.setUTCDate(1);
+    current.setUTCMonth(current.getUTCMonth() + 1);
+    const lastDay = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() + 1, 0)).getUTCDate();
+    current.setUTCDate(Math.min(anchorDay, lastDay));
+  } else {
+    current.setUTCFullYear(current.getUTCFullYear() + 1);
+    current.setUTCMonth(anchorMonth - 1, 1);
+    const lastDay = new Date(Date.UTC(current.getUTCFullYear(), anchorMonth, 0)).getUTCDate();
+    current.setUTCDate(Math.min(anchorDay, lastDay));
+  }
+  return `${current.getUTCFullYear()}-${String(current.getUTCMonth() + 1).padStart(2, "0")}-${String(current.getUTCDate()).padStart(2, "0")}`;
+}
+
+export function advanceUntilFuture(date, frequency, today, anchorDay, anchorMonth) {
+  let nextDate = date;
+  for (let count = 0; nextDate <= today && count < 10000; count += 1) {
+    nextDate = advanceRecurrenceDate(nextDate, frequency, anchorDay, anchorMonth);
+  }
+  if (nextDate <= today) throw new Error("No se pudo actualizar la fecha del gasto recurrente.");
+  return nextDate;
+}
+
 export function localDate() {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -39,32 +155,51 @@ function findMerchant(lines) {
 export function extractTicket(text, today = localDate()) {
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   let amount = null;
-  for (const line of lines) {
-    if (!/\btotal\b/i.test(line) || /\b(subtotal|sub\s+total)\b/i.test(line)) continue;
-    const afterTotal = line.slice(line.search(/\btotal\b/i) + 5);
-    const values = afterTotal.match(/\d[\d.,]*/g);
-    if (values) {
-      const parsed = parseAmount(values[values.length - 1]);
-      if (parsed !== null) amount = parsed;
+  let amountPriority = 0;
+  const amountPattern = /^(?:(?:ARS|AR\$|USD|\$)\s*)?(\d[\d.,]*)(?![\d.,])/i;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const labels = line.matchAll(/\b(?:sub[\s-]*)?total\b/gi);
+    for (const label of labels) {
+      if (!/^total$/i.test(label[0])) continue;
+      const afterTotal = line.slice(label.index + label[0].length);
+      const suffix = afterTotal.match(/^\s*(?:(a\s+pagar|general|final|de\s+(?:la\s+)?compra|del\s+comprobante)\b)?\s*[:\-]?\s*/i);
+      const remainder = afterTotal.slice(suffix[0].length);
+      const candidate = remainder || (lines[index + 1] || "");
+      const match = candidate.match(amountPattern);
+      if (!match) continue;
+      const trailing = candidate.slice(match[0].length).trim();
+      if (trailing.startsWith("%") || /^\s*(?:art[ií]culos|productos|unidades|items)\b/i.test(trailing) || (!remainder && trailing)) continue;
+      const parsed = parseAmount(match[1]);
+      const priority = suffix[1] || /\b(?:importe|monto)\s*$/i.test(line.slice(0, label.index)) ? 2 : 1;
+      if (parsed !== null && priority >= amountPriority) {
+        amount = parsed;
+        amountPriority = priority;
+      }
     }
   }
   let date = "";
-  const labeledDates = lines.filter(line => /\bfecha\b/i.test(line));
-  const dateLines = labeledDates.length ? labeledDates : lines.filter(line => !/\b(?:vencimiento|vence|inicio)\b/i.test(line));
+  const eligibleDates = lines.filter(line => !/\b(?:vencimiento|vence|inicio)\b/i.test(line));
+  const dateLines = [
+    ...eligibleDates.filter(line => /\bfecha\b/i.test(line)),
+    ...eligibleDates.filter(line => !/\bfecha\b/i.test(line))
+  ];
   for (const line of dateLines) {
-    const dateMatch = line.match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})\b/);
-    if (!dateMatch) continue;
-    const day = Number(dateMatch[1]);
-    const month = Number(dateMatch[2]);
-    const year = Number(dateMatch[3].length === 2 ? `20${dateMatch[3]}` : dateMatch[3]);
-    const candidate = new Date(year, month - 1, day);
-    if (candidate.getFullYear() === year && candidate.getMonth() === month - 1 && candidate.getDate() === day) {
-      const value = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-      if (value <= today) {
-        date = value;
-        break;
+    for (const match of line.matchAll(/\b(?:(\d{4})[\/.-](\d{1,2})[\/.-](\d{1,2})|(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2}))\b/g)) {
+      const yearText = match[1] || match[6];
+      const year = Number(yearText.length === 2 ? `20${yearText}` : yearText);
+      const month = Number(match[2] || match[5]);
+      const day = Number(match[3] || match[4]);
+      const candidate = new Date(year, month - 1, day);
+      if (candidate.getFullYear() === year && candidate.getMonth() === month - 1 && candidate.getDate() === day) {
+        const value = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+        if (value <= today) {
+          date = value;
+          break;
+        }
       }
     }
+    if (date) break;
   }
   return { merchant: findMerchant(lines), date, amount };
 }
