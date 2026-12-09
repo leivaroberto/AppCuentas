@@ -1,5 +1,5 @@
 import {
-  parseAmount, formatAmount, localDate, extractTicket, calculateShares, filterExpenses,
+  parseAmount, formatAmount, localDate, extractTicket, extractQrTicket, calculateShares, filterExpenses,
   calculateBudgetStatuses, calculatePercentageShares, groupExpensesByCategory,
   buildExpensesCsv, advanceUntilFuture
 } from "./expense-utils.js";
@@ -8,6 +8,7 @@ const $ = id => document.getElementById(id);
 let db;
 let photoUrl;
 let scanning = false;
+let jsQrPromise;
 
 function activateTab(selectedTab, focus = false) {
   for (const tab of document.querySelectorAll('[role="tab"]')) {
@@ -95,6 +96,59 @@ function loadTesseract() {
     };
     document.head.appendChild(script);
   });
+}
+
+function loadJsQr() {
+  if (window.jsQR) return Promise.resolve(window.jsQR);
+  if (jsQrPromise) return jsQrPromise;
+  jsQrPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";
+    script.onload = () => {
+      if (window.jsQR) resolve(window.jsQR);
+      else {
+        jsQrPromise = undefined;
+        reject(new Error("No se pudo iniciar el lector de QR."));
+      }
+    };
+    script.onerror = () => {
+      script.remove();
+      jsQrPromise = undefined;
+      reject(new Error("No se pudo cargar el lector de QR. Revisá tu conexión a internet."));
+    };
+    document.head.appendChild(script);
+  });
+  return jsQrPromise;
+}
+
+async function readQr(file) {
+  const image = await createImageBitmap(file, { imageOrientation: "from-image" });
+  try {
+    if ("BarcodeDetector" in window) {
+      try {
+        const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+        const codes = await detector.detect(image);
+        if (codes.length) return codes[0].rawValue;
+      } catch (error) {
+        console.warn("El lector QR integrado no está disponible; se usará la alternativa.", error);
+      }
+    }
+
+    const scale = Math.min(1, 2800 / Math.max(image.width, image.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("No se pudo preparar la imagen para leer el QR.");
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const jsQR = await loadJsQr();
+    const result = jsQR(context.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, {
+      inversionAttempts: "attemptBoth"
+    });
+    return result ? result.data : "";
+  } finally {
+    image.close();
+  }
 }
 
 async function enhancePhoto(file, { maxSide = 3600, filter = "grayscale(1) contrast(1.5)" } = {}) {
@@ -560,8 +614,28 @@ $("scan").addEventListener("click", async () => {
   $("save").disabled = true;
   
   let worker;
+  let qrData = { merchant: "", date: "", amount: null };
+  let qrReadWarning = "";
   try {
-    $("scan-status").textContent = "Preparando el lector; la primera vez puede tardar...";
+    $("scan-status").textContent = "Buscando un código QR...";
+    try {
+      const qrValue = await readQr(file);
+      if (qrValue) qrData = extractQrTicket(qrValue);
+    } catch (error) {
+      console.error("No se pudo leer el QR; se intentará con el texto de la factura.", error);
+      qrReadWarning = "No se pudo iniciar la lectura QR; se intentará leer el texto. ";
+    }
+    const hasQrData = qrData.merchant || qrData.date || qrData.amount !== null;
+    if (hasQrData && qrData.merchant && qrData.date && qrData.amount !== null) {
+      const missing = applyTicketData(qrData);
+      $("scan-status").textContent = `Datos extraídos del QR. ${missing.length ? `No se pudo identificar: ${missing.join(", ")}. ` : ""}Revisá los datos antes de guardar.`;
+      return;
+    }
+    if (hasQrData) applyTicketData(qrData);
+
+    $("scan-status").textContent = hasQrData
+      ? "QR detectado; preparando el OCR para completar los datos..."
+      : `${qrReadWarning}No se detectó un QR con datos; preparando el lector de texto...`;
     const tesseract = await loadTesseract();
     worker = await tesseract.createWorker("spa", 1, {
       logger: message => {
@@ -584,10 +658,18 @@ $("scan").addEventListener("click", async () => {
     else if (second.date && data.date !== second.date) warnings.push("fecha");
     if (data.amount === null) data.amount = second.amount;
     else if (second.amount !== null && data.amount !== second.amount) warnings.push("importe");
+    for (const field of ["merchant", "date", "amount"]) {
+      if (qrData[field]) {
+        if (data[field] && data[field] !== qrData[field]) warnings.push(field === "merchant" ? "comercio" : field === "date" ? "fecha" : "importe");
+        data[field] = qrData[field];
+      }
+    }
     const missing = applyTicketData(data);
     $("ticket-text").value = result.data.text.trim() || secondResult.data.text.trim();
     $("ticket-text-section").hidden = !$("ticket-text").value;
     const details = [];
+    if (hasQrData) details.push("Se combinaron los datos del QR y del texto; se priorizaron los del QR.");
+    else if (qrReadWarning) details.push(qrReadWarning.trim());
     if (missing.length) details.push(`No se pudo identificar: ${missing.join(", ")}.`);
     if (warnings.length) details.push(`Hay dudas sobre: ${warnings.join(", ")}.`);
     $("scan-status").textContent = `Lectura terminada. ${details.join(" ")} Revisá todos los datos antes de guardar.`;

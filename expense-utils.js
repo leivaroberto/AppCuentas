@@ -203,3 +203,55 @@ export function extractTicket(text, today = localDate()) {
   }
   return { merchant: findMerchant(lines), date, amount };
 }
+
+function decodeQrPayload(value) {
+  try {
+    const url = new URL(value);
+    const encoded = url.searchParams.get("p");
+    if (!encoded) return null;
+    const base64 = encoded.replace(/-/g, "+").replace(/_/g, "/");
+    const binary = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="));
+    const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
+function firstValue(source, keys) {
+  for (const key of keys) {
+    const value = source[key];
+    if (value !== undefined && value !== null && value !== "") return value;
+  }
+  return undefined;
+}
+
+export function extractQrTicket(value, today = localDate()) {
+  const text = String(value).trim();
+  let payload = decodeQrPayload(text);
+  if (!payload) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      if (/^https?:\/\//i.test(text)) return { merchant: "", date: "", amount: null };
+      return extractTicket(text, today);
+    }
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return { merchant: "", date: "", amount: null };
+  }
+
+  const data = payload.data && typeof payload.data === "object" ? payload.data : payload;
+  const merchant = firstValue(data, ["merchant", "comercio", "razonSocial", "razon_social", "businessName"]);
+  const rawDate = firstValue(data, ["fecha", "date", "fechaEmision", "issueDate"]);
+  const rawAmount = firstValue(data, ["importe", "amount", "total", "monto"]);
+  const date = rawDate ? extractTicket(`Fecha: ${rawDate}`, today).date : "";
+  const amountText = rawAmount === undefined ? "" : String(rawAmount).replace(/^(?:ARS|AR\$|USD|\$)\s*/i, "");
+  const amount = amountText ? parseAmount(amountText) : null;
+
+  return {
+    merchant: typeof merchant === "string" ? merchant.trim().slice(0, 100) : "",
+    date,
+    amount
+  };
+}

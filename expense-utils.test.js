@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import {
-  parseAmount, extractTicket, calculateShares, calculatePercentageShares, filterExpenses, calculateBudgetStatuses,
+  parseAmount, extractTicket, extractQrTicket, calculateShares, calculatePercentageShares, filterExpenses, calculateBudgetStatuses,
   groupExpensesByCategory, buildExpensesCsv, advanceRecurrenceDate, advanceUntilFuture
 } from "./expense-utils.js";
 
@@ -49,6 +49,37 @@ test("ignora vencimientos y busca otra fecha válida cuando la indicada no se pu
   assert.equal(extractTicket("Comercio\nFecha vencimiento: 01/01/2027\n2026-12-03", "2026-12-04").date, "2026-12-03");
   assert.equal(extractTicket("Comercio\nFecha: 31/02/2026\n01/12/2026", "2026-12-04").date, "2026-12-01");
   assert.equal(extractTicket("Comercio\nFecha: 05/12/2026 03/12/2026", "2026-12-04").date, "2026-12-03");
+});
+
+test("extrae fecha e importe del QR fiscal de factura", () => {
+  const payload = {
+    ver: 1,
+    fecha: "2026-12-01",
+    cuit: 30123456789,
+    importe: 1250.5,
+    moneda: "PES"
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  assert.deepEqual(extractQrTicket(`https://www.afip.gob.ar/fe/qr/?p=${encoded}`, "2026-12-09"), {
+    merchant: "", date: "2026-12-01", amount: 125050
+  });
+});
+
+test("lee datos de QR JSON y omite fechas futuras e importes inválidos", () => {
+  assert.deepEqual(extractQrTicket(JSON.stringify({
+    comercio: "Almacén",
+    fecha: "2026-12-01",
+    importe: "AR$ 1.250,50"
+  }), "2026-12-09"), {
+    merchant: "Almacén", date: "2026-12-01", amount: 125050
+  });
+  assert.deepEqual(extractQrTicket(JSON.stringify({
+    comercio: "Almacén",
+    fecha: "2027-01-01",
+    importe: "no disponible"
+  }), "2026-12-09"), {
+    merchant: "Almacén", date: "", amount: null
+  });
 });
 
 test("divide importes en partes iguales y distribuye los centavos restantes", () => {

@@ -7,7 +7,7 @@ App web para registrar y analizar tus gastos con fotos de tickets. Incluye auten
 
 ### 💳 Gestión de Gastos
 - Registrar gastos manualmente
-- Capturar fotos de tickets (procesamiento local)
+- Capturar fotos de tickets, leer QR fiscales compatibles y reconocer texto (procesamiento de imagen local)
 - Categorización automática
 - Búsqueda y filtros avanzados
 - Exportar a CSV
